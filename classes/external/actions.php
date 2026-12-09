@@ -179,8 +179,9 @@ class actions extends external_api {
         self::validate_parameters(self::delete_parameters(), ['contextid' => $contextid, 'id' => $id, 'cmid' => $cmid]);
 
         self::validate_edit_context($contextid);
+        $cm = util::get_context_cm(\context::instance_by_id($contextid));
 
-        util::delete_item($id, $cmid, $contextid);
+        util::delete_item($id, $cm->id, $contextid);
 
         return ['status' => 'success', 'data' => $id];
     }
@@ -227,8 +228,12 @@ class actions extends external_api {
         ]);
 
         self::validate_edit_context($contextid);
+        $cm = util::get_context_cm(\context::instance_by_id($contextid));
+        if ((int) $instanceid !== (int) $cm->instance) {
+            throw new \moodle_exception('invalidcoursemodule', 'error');
+        }
 
-        $instanceid = (int) $instanceid;
+        $instanceid = (int) $cm->instance;
 
         // Sanitise: keep only non-empty integer-like tokens so we never
         // write arbitrary data to the sequence field.
@@ -240,7 +245,7 @@ class actions extends external_api {
         // Validate that every ID actually belongs to this flexbook instance.
         if (!empty($ids)) {
             [$insql, $inparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
-            $inparams['cmid'] = get_coursemodule_from_instance('flexbook', $instanceid)->id;
+            $inparams['cmid'] = $cm->id;
             $records = $DB->get_records_select(
                 'flexbook_items',
                 "id $insql AND cmid = :cmid",
@@ -432,6 +437,14 @@ class actions extends external_api {
         ]);
 
         self::validate_view_context($contextid);
+        $context = \context::instance_by_id($contextid);
+        $cm = util::get_context_cm($context);
+        $uid = util::resolve_target_userid($context, $uid);
+        $cmid = $cm->id;
+        $courseid = $cm->course;
+        if ($gradeiteminstance > 0) {
+            $gradeiteminstance = $cm->instance;
+        }
 
         $progress = util::save_progress(
             $cmid,
@@ -504,7 +517,10 @@ class actions extends external_api {
 
         $overallcomplete = null;
         if ($completionid > 0) {
-            $record = $DB->get_record('flexbook_completion', ['id' => $completionid], 'id, userid, cmid, courseid');
+            $context = \context::instance_by_id($contextid);
+            // Own progress of this activity only.
+            $record = util::require_completion_in_context($completionid, $context);
+            util::resolve_target_userid($context, $record->userid);
             if ($record) {
                 $DB->set_field('flexbook_completion', 'details', $details, ['id' => $completionid]);
                 if ($lastviewed === 'endscreen') {
@@ -576,6 +592,7 @@ class actions extends external_api {
      * @return array
      */
     public static function get_report_data($contextid, $cmid, $groupid = 0, $courseid = 0) {
+        global $DB;
         self::validate_parameters(self::get_report_data_parameters(), [
             'contextid' => $contextid,
             'cmid' => $cmid,
@@ -584,11 +601,19 @@ class actions extends external_api {
         ]);
 
         $context = \context::instance_by_id($contextid);
+        self::validate_context($context);
         if (!has_capability('mod/flexbook:viewreport', $context)) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
+        $cm = util::get_context_cm($context);
+        if ((int) $cmid !== (int) $cm->id) {
+            throw new \moodle_exception('invalidcoursemodule', 'error');
+        }
+        if ($groupid && !$DB->record_exists('groups', ['id' => $groupid, 'courseid' => $cm->course])) {
+            throw new \moodle_exception('invalidgroupid', 'error');
+        }
 
-        $records = util::get_report_data_by_group($cmid, $groupid, $contextid, $courseid);
+        $records = util::get_report_data_by_group($cm->id, $groupid, $contextid, $cm->course);
 
         return ['status' => 'success', 'data' => json_encode(array_values($records))];
     }
@@ -638,16 +663,24 @@ class actions extends external_api {
         ]);
 
         $context = \context::instance_by_id($contextid);
+        self::validate_context($context);
         $caneditreport = has_capability('mod/flexbook:editreport', $context);
 
-        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, MUST_EXIST);
+        $cm = util::get_context_cm($context);
+        if ((int) $cmid !== (int) $cm->id) {
+            throw new \moodle_exception('invalidcoursemodule', 'error');
+        }
+        $courseid = $cm->course;
         $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
         $displayoptions = json_decode($moduleinstance->displayoptions, true);
         $allowdeleteprogress = !empty($displayoptions['allowdeleteprogress']);
 
-        $ids = explode(',', $recordids);
+        $ids = array_values(array_filter(array_map('intval', explode(',', $recordids))));
+        if (!$ids) {
+            throw new \moodle_exception('invalidrecord', 'error');
+        }
         foreach ($ids as $id) {
-            $completion = $DB->get_record('flexbook_completion', ['id' => $id], '*', MUST_EXIST);
+            $completion = util::require_completion_in_context($id, $context);
             if (!$caneditreport) {
                 if (!$allowdeleteprogress || $completion->userid != $USER->id) {
                     throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -709,7 +742,7 @@ class actions extends external_api {
      * @return array The result of the deletion.
      */
     public static function delete_own_completion_data($contextid, $id, $itemid, $userid) {
-        global $USER;
+        global $USER, $DB;
         self::validate_parameters(self::delete_own_completion_data_parameters(), [
             'contextid' => $contextid,
             'id' => $id,
@@ -722,8 +755,14 @@ class actions extends external_api {
         }
 
         self::validate_view_context($contextid);
+        $context = \context::instance_by_id($contextid);
+        util::require_completion_in_context($id, $context, $USER->id);
+        // An interaction deleted since keeps its progress; one that exists must be this activity's.
+        if ($DB->record_exists('flexbook_items', ['id' => $itemid])) {
+            util::require_item_in_context($itemid, $context);
+        }
 
-        $result = util::delete_completion_data($id, $itemid, $userid, $contextid);
+        $result = util::delete_completion_data($id, $itemid, $USER->id, $contextid);
         $resdecode = json_decode($result);
         if (isset($resdecode->error)) {
             return ['status' => 'error', 'data' => $result];
@@ -751,6 +790,7 @@ class actions extends external_api {
      * @return array
      */
     public static function delete_completion_data($contextid, $id, $itemid, $userid) {
+        global $DB;
         self::validate_parameters(self::delete_completion_data_parameters(), [
             'contextid' => $contextid,
             'id' => $id,
@@ -759,11 +799,17 @@ class actions extends external_api {
         ]);
 
         $context = \context::instance_by_id($contextid);
+        self::validate_context($context);
         if (!has_capability('mod/flexbook:editreport', $context)) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
+        $completion = util::require_completion_in_context($id, $context);
+        // An interaction deleted since keeps its progress; one that exists must be this activity's.
+        if ($DB->record_exists('flexbook_items', ['id' => $itemid])) {
+            util::require_item_in_context($itemid, $context);
+        }
 
-        $result = util::delete_completion_data($id, $itemid, $userid, $contextid);
+        $result = util::delete_completion_data($id, $itemid, $completion->userid, $contextid);
         $resdecode = json_decode($result);
         if (isset($resdecode->error)) {
             return ['status' => 'error', 'data' => $result];
@@ -885,10 +931,26 @@ class actions extends external_api {
             'cmid' => $cmid,
         ]);
 
+        global $USER, $DB;
         self::validate_view_context($contextid);
+        $context = \context::instance_by_id($contextid);
+        $cm = util::get_context_cm($context);
 
-        $userids = explode(',', $userids);
-        $logs = util::get_logs_by_userids($userids, $annotationid, $contextid, $type, $cmid);
+        $userids = array_values(array_filter(array_map('intval', explode(',', $userids))));
+        if ($userids !== [(int) $USER->id]) {
+            require_capability('mod/flexbook:viewreport', $context);
+        }
+        if ($annotationid) {
+            util::require_item_in_context($annotationid, $context);
+            $logs = util::get_logs_by_userids($userids, $annotationid, $contextid, $type, $cm->id);
+        } else {
+            // Without an interaction, only logs of this activity's interactions.
+            $itemids = $DB->get_fieldset('flexbook_items', 'id', ['cmid' => $cm->id]);
+            $logs = array_values(array_filter(
+                util::get_logs_by_userids($userids, 0, $contextid, $type, $cm->id),
+                fn($log) => in_array($log->annotationid, $itemids)
+            ));
+        }
 
         return ['status' => 'success', 'data' => json_encode($logs)];
     }
@@ -943,8 +1005,15 @@ class actions extends external_api {
         ]);
 
         self::validate_view_context($contextid);
+        $context = \context::instance_by_id($contextid);
+        $cm = util::get_context_cm($context);
+        $userid = util::resolve_target_userid($context, $userid);
+        util::require_item_in_context($annotationid, $context);
+        if (!is_object(json_decode($data))) {
+            throw new \invalid_parameter_exception('Log data must be a JSON object');
+        }
 
-        $log = util::save_log($userid, $annotationid, $cmid, $data, $contextid, $replaceexisting);
+        $log = util::save_log($userid, $annotationid, $cm->id, $data, $contextid, $replaceexisting);
 
         return ['status' => 'success', 'data' => json_encode($log)];
     }
@@ -1097,6 +1166,10 @@ class actions extends external_api {
         ]);
 
         self::validate_edit_context($contextid);
+        $cm = util::get_context_cm(\context::instance_by_id($contextid));
+        $courseid = $cm->course;
+        $cmid = $cm->id;
+        $annotationid = $cm->instance;
 
         // Global (singleton) types use -1 so they pin to the top and stay out of
         // the learner navigation sequence; regular pages use 0.
@@ -1247,8 +1320,9 @@ class actions extends external_api {
         ]);
 
         self::validate_edit_context($contextid);
+        $cm = util::get_context_cm(\context::instance_by_id($contextid));
 
-        $result = util::import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid);
+        $result = util::import_pack_from_draft($contextid, $cm->instance, $cm->id, $cm->course, $draftitemid, $afterid);
 
         return ['status' => 'success', 'data' => json_encode($result)];
     }
@@ -1440,7 +1514,9 @@ class actions extends external_api {
         if (!is_array($records)) {
             throw new \moodle_exception('invaliddefaults', 'mod_flexbook');
         }
+        $courseid = \context::instance_by_id($contextid)->get_course_context()->instanceid;
         foreach ($records as &$record) {
+            $record = (array) $record;
             $record['courseid'] = $courseid;
         }
         unset($record);
@@ -1488,6 +1564,7 @@ class actions extends external_api {
         ]);
 
         self::validate_manage_context($contextid);
+        $courseid = \context::instance_by_id($contextid)->get_course_context()->instanceid;
 
         util::delete_default($courseid, $type);
 

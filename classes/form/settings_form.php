@@ -189,6 +189,10 @@ class settings_form extends \core_form\dynamic_form {
         require_once($CFG->dirroot . '/mod/flexbook/lib.php');
 
         $fromform = $this->get_data();
+        // The settings belong to the course the capability was checked in, not the posted one.
+        $context = $this->get_context_for_dynamic_submission();
+        $fromform->courseid = $context->get_course_context()->instanceid;
+        $fromform->contextid = $context->id;
 
         $data = new \stdClass();
         $data->courseid = $fromform->courseid;

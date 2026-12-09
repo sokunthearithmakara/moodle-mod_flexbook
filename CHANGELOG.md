@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.6.2] - 2026-12-10
+
+### Security
+- **Requests are tied to the activity they were authorised for.** The editor, player and report
+  checked a capability on the activity the browser named, then acted on whatever item, progress
+  record, course or user ids came with it. Now:
+  - Copying, editing, deleting, exporting and reordering interactions, and the interaction form,
+    only reach interactions of that activity, and new or imported interactions land in it.
+  - Pasting interactions copies the stored originals, and needs edit rights in the activity
+    they come from.
+  - Progress, interaction data and logs are saved for the current user, in that activity and
+    against its own course and grade item; acting for another user needs the edit report
+    capability. Reading other users' logs needs the view report capability.
+  - Report data, progress resets, completion data and XP overrides only reach records of that
+    activity, and groups of its course.
+  - Course defaults and settings are saved for the course of the page.
+
 ## [1.6.1] - 2026-11-09
 
 Requires **Interactive Video 2.4** or later.

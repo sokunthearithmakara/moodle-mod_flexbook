@@ -144,7 +144,8 @@ class util extends \interactivevideo_util {
                     $properties['hideonchooser'] = true;
                 }
 
-                if ($fromview) { // Remove unneeded properties.
+                // Remove unneeded properties.
+                if ($fromview) {
                     unset($properties['form']);
                     unset($properties['description']);
                     unset($properties['stringcomponent']);

@@ -812,7 +812,8 @@ function flexbook_reset_userdata($data) {
     $resetcompletion = isset($data->reset_completion) && $data->reset_completion;
     $courseid = $data->courseid;
 
-    if ($resetcompletion) { // Reset completion and grade since they are related.
+    // Reset completion and grade since they are related.
+    if ($resetcompletion) {
         $DB->delete_records_select(
             'flexbook_completion',
             'cmid IN (SELECT id FROM {flexbook} WHERE course = :courseid)',

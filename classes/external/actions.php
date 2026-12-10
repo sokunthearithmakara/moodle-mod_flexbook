@@ -945,7 +945,7 @@ class actions extends external_api {
             $logs = util::get_logs_by_userids($userids, $annotationid, $contextid, $type, $cm->id);
         } else {
             // Without an interaction, only logs of this activity's interactions.
-            $itemids = $DB->get_fieldset('flexbook_items', 'id', ['cmid' => $cm->id]);
+            $itemids = $DB->get_fieldset_select('flexbook_items', 'id', 'cmid = ?', [$cm->id]);
             $logs = array_values(array_filter(
                 util::get_logs_by_userids($userids, 0, $contextid, $type, $cm->id),
                 fn($log) => in_array($log->annotationid, $itemids)

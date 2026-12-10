@@ -31,6 +31,18 @@
 function xmldb_flexbook_install() {
     global $CFG, $OUTPUT;
 
+    // Enable every installed content type, as the setting's default would. Add-ons installed in the same
+    // run add themselves to this setting from their own install step, and Moodle applies setting
+    // defaults only after all plugins are installed: left empty here, the first add-on would create
+    // the list with only itself, and the built-in types would stay off.
+    if ((string) get_config('mod_flexbook', 'enablecontenttypes') === '') {
+        set_config(
+            'enablecontenttypes',
+            \mod_flexbook\local\installed_contenttypes::get_default_enabled(),
+            'mod_flexbook'
+        );
+    }
+
     require_once($CFG->dirroot . '/mod/flexbook/db/upgrade.php');
     flexbook_report_unactivated_contenttypes($OUTPUT);
 }

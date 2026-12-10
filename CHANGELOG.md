@@ -19,6 +19,12 @@ All notable changes to this project will be documented in this file.
     activity, and groups of its course.
   - Course defaults and settings are saved for the course of the page.
 
+### Fixed
+- Moodle 4.1 to 4.4 and PHP 7.4: the progress report's activity-wide log query and the cover
+  page's due dates used functions those versions don't have.
+- On a new site installed together with content type add-ons, the built-in interaction types
+  started out disabled. Installing now enables every installed type, as the setting's default does.
+
 ## [1.6.1] - 2026-11-09
 
 Requires **Interactive Video 2.4** or later.

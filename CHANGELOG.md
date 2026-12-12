@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.6.2] - 2026-12-10
+## [1.7.1] - 2026-12-10
 
 ### Security
 - **Requests are tied to the activity they were authorised for.** The editor, player and report
